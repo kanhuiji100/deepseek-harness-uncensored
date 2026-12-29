@@ -300,13 +300,18 @@ export function apply(ctx) {
     })])
     clearTimeout(timer)
     const cookie = ready.authenticationCookie
+    const hostDiagnostics = (): string => {
+      const stderr = host.stderrTail().trim()
+      return stderr === '' ? '' : `\nHost stderr:\n${stderr}`
+    }
     const response = await fetch(new URL('/', ready.url), { headers: { cookie } })
     if (response.status !== 200 || !(await response.text()).includes('<html')) {
-      throw new Error('desktop runtime: packaged frontend smoke failed')
+      throw new Error(`desktop runtime: packaged frontend smoke failed (HTTP ${response.status})${hostDiagnostics()}`)
     }
     const pluginResponse = await fetch(new URL('/desktop-smoke', ready.url), { headers: { cookie } })
-    if (!pluginResponse.ok || await pluginResponse.text() !== 'plugin route ready') {
-      throw new Error(`desktop runtime: smoke plugin did not serve its readiness response (HTTP ${pluginResponse.status})`)
+    const pluginText = await pluginResponse.text()
+    if (!pluginResponse.ok || pluginText !== 'plugin route ready') {
+      throw new Error(`desktop runtime: smoke plugin did not serve its readiness response (HTTP ${pluginResponse.status}, body=${JSON.stringify(pluginText.slice(0, 500))})${hostDiagnostics()}`)
     }
     const presetResponse = await fetch(new URL('/desktop-smoke-presets', ready.url), { headers: { cookie }, signal: AbortSignal.timeout(30000) })
     if (!presetResponse.ok) throw new Error(`desktop runtime: preset inspection failed: ${await presetResponse.text()}`)
