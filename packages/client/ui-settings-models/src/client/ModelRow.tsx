@@ -7,7 +7,7 @@ import { useId, useLayoutEffect, useRef } from 'react'
 import type { DragEvent, ReactNode } from 'react'
 import {
   IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconDragDotsFillRegular, IconTrashOutlineRegular,
-  ModelSourceBadges, Tooltip, modelSourceBadges, modelSourceKind, useRowDragPreview,
+  ModelSourceBadges, Switch, Tag, Tooltip, modelSourceBadges, modelSourceKind, useRowDragPreview,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { DeepSeekModelDraft, ModelFailureField } from './DeepSeekModelsEditor.tsx'
 import type { ModelsKey } from './locales.ts'
@@ -24,6 +24,16 @@ interface CapacityInput {
   onBlur?: () => void
 }
 
+/** Built-in armor toggle for one third-party channel model row. */
+export interface ModelArmorControl {
+  /** Whether built-in armor is enabled for this model. */
+  readonly enabled: boolean
+  /** Disable toggling when the row has no model ID yet. */
+  readonly disabled?: boolean
+  /** Toggle built-in armor on or off for this model. */
+  readonly onChange: (enabled: boolean) => void
+}
+
 /** Adapter-owned data and actions for one model row. */
 interface ModelRowProps {
   model: DeepSeekModelDraft
@@ -37,6 +47,8 @@ interface ModelRowProps {
   reasoningLevels?: readonly string[] | undefined
   /** Whether the route's protocol accepts only {@link reasoningLevels}, each sent under its own name. */
   reasoningLevelsOnly?: boolean | undefined
+  /** Optional built-in armor switch, shown for third-party channel models. */
+  armor?: ModelArmorControl | undefined
   expanded: boolean
   /** Whether this catalog belongs to a route outside DeepSeek's own service. */
   external: boolean
@@ -129,6 +141,18 @@ export function ModelRow(props: ModelRowProps): ReactNode {
       fenced: t('modelSourceFenced'),
       other: t('modelSourceOther'),
     })
+  const showArmorOff = id.length > 0 && props.armor?.enabled === false
+  const hasBadges = sourceBadges.length > 0 || showArmorOff
+  const renderBadges = (className: string | undefined): ReactNode => {
+    if (!hasBadges) return null
+    if (!showArmorOff) return <ModelSourceBadges className={className} badges={sourceBadges} />
+    return (
+      <span className={className}>
+        <Tag tone="neutral">{t('modelArmorOff')}</Tag>
+        <ModelSourceBadges badges={sourceBadges} />
+      </span>
+    )
+  }
   return (
     <div
       className={styles['modelEntry']}
@@ -194,7 +218,7 @@ export function ModelRow(props: ModelRowProps): ReactNode {
                 {/* The space separates the two values as text; the flex gap alone spaces them on screen. */}
                 {name.length === 0 ? null : <>{' '}<span className={styles['modelSummaryName']}>{name}</span></>}
               </span>
-              <ModelSourceBadges className={styles['modelRowBadges']} badges={sourceBadges} />
+              {renderBadges(styles['modelRowBadges'])}
             </div>
           )}
         <button
@@ -219,8 +243,8 @@ export function ModelRow(props: ModelRowProps): ReactNode {
         </button>
         {props.expanded
           ? (
-            <div className={styles['modelAdvanced']} data-has-badges={sourceBadges.length > 0 || undefined}>
-              <ModelSourceBadges className={styles['modelAdvancedBadges']} badges={sourceBadges} />
+            <div className={styles['modelAdvanced']} data-has-badges={hasBadges || undefined}>
+              {renderBadges(styles['modelAdvancedBadges'])}
               {(['contextWindow', 'maxTokens'] as const).map(field => (
                 <label className={styles['modelField']} key={field}>
                   <span className={styles['modelFieldLabel']}>{t(field)}</span>
@@ -243,6 +267,24 @@ export function ModelRow(props: ModelRowProps): ReactNode {
                 model={model} field={props.inputField} position={position}
                 fallback={props.inputFallback} disabled={disabled || props.inputLoading === true} t={t} onChange={props.onChange}
               />
+              {props.armor !== undefined
+                ? (
+                  <div className={styles['modelArmor']}>
+                    <span className={`${styles['modelFieldLabel']} ${styles['modelReasoningLabel']}`}>
+                      {t('modelArmor')}
+                      <Tooltip label={t('modelArmorHelpText')} side="right" delayMs={0} focusDelayMs={0} portal openOnClick>
+                        <button type="button" className={styles['helpButton']} aria-label={t('modelArmorHelp')}>?</button>
+                      </Tooltip>
+                    </span>
+                    <Switch
+                      checked={props.armor.enabled}
+                      label={`${t('modelArmor')} ${String(position)}`}
+                      disabled={disabled || props.armor.disabled === true}
+                      onChange={props.armor.onChange}
+                    />
+                  </div>
+                )
+                : null}
               {props.reasoningLevels !== undefined && props.reasoningLevels.length > 0
                 ? (
                   <ModelReasoningEfforts

@@ -781,9 +781,12 @@
 /* Higher specificity than ModelSourceBadges' static `.badges` so wrap and flex
    overrides apply regardless of stylesheet load order. */
 .modelSummary > .modelRowBadges {
+  display: inline-flex;
   flex: none;
   flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-end;
+  gap: 4px;
   max-width: 100%;
   min-width: 0;
   margin-inline-start: auto;
@@ -873,8 +876,19 @@
   display: flex;
   flex: 0 1 auto;
   flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-start;
+  gap: 4px;
   max-width: 100%;
+  min-width: 0;
+}
+
+.modelArmor {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   min-width: 0;
 }
 
