@@ -29,7 +29,14 @@ function ViewsMoreMenu({ label, current, entries, onOpen, onPinnedChange, render
   const [open, setOpen] = useState(false)
   const onDismiss = (): void => { setOpen(false) }
   return (
-    <Menu open={open} onClose={onDismiss} portal autoFocus className={css.viewsMoreAnchor} listClassName={css.viewsMoreMenu}
+    <Menu
+      open={open}
+      onClose={onDismiss}
+      portal
+      autoFocus
+      sheetTitle={label}
+      className={css.viewsMoreAnchor}
+      listClassName={css.viewsMoreMenu}
       anchor={(
         <Tooltip label={label} portal>
           <Button size="sm" className={clsx(css.viewsMore, current && css.viewsMoreActive)} aria-label={label} aria-haspopup="menu" aria-expanded={open}
@@ -120,11 +127,17 @@ export function ConversationSessionHeader({
   const tabRow = useRef<HTMLDivElement>(null)
   const [visibleViewLimit, setVisibleViewLimit] = useState(1)
   // Observe only the available row width; individual tabs are not measured.
+  // Touch screens use a tighter 90px slot estimate so Chat, Trajectory, and Costs stay
+  // directly visible on portrait phones instead of collapsing the third tab into More.
   useLayoutEffect(() => {
     const row = tabRow.current
     if (row === null || !hasEntryActions) return
     const updateLimit = (): void => {
-      setVisibleViewLimit(Math.max(1, Math.floor((row.clientWidth - 48) / 120)))
+      const coarse = typeof window !== 'undefined'
+        && typeof window.matchMedia === 'function'
+        && window.matchMedia('(pointer: coarse)').matches
+      const perTab = coarse ? 74 : 120
+      setVisibleViewLimit(Math.max(1, Math.floor((row.clientWidth - 48) / perTab)))
     }
     updateLimit()
     if (typeof ResizeObserver === 'undefined') return

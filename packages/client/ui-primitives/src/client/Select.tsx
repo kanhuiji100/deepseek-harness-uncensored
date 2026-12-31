@@ -2,7 +2,8 @@
 import { useId, useRef, useState } from 'react'
 import clsx from 'clsx'
 import { Menu } from './Menu.tsx'
-import { IconChevronDownOutlineRegular } from './icons/index.tsx'
+import { IconChevronDownOutlineRegular, IconChevronRightOutlineRegular } from './icons/index.tsx'
+import { useMobileSheet } from './useMobileSheet.ts'
 import css from './Select.module.css'
 
 /**
@@ -23,11 +24,12 @@ export function Select<Value extends string>({ value, options, onChange, label, 
   className?: string | undefined
 }) {
   const [open, setOpen] = useState(false)
+  const mobileSheet = useMobileSheet()
   if (open && disabled) setOpen(false)
   const trigger = useRef<HTMLButtonElement>(null)
   const selectedLabelId = useId()
   const selected = options.find(option => option.value === value)
-  return <Menu open={open && !disabled} portal autoFocus selectedId={value} listClassName={css.options}
+  return <Menu open={open && !disabled} portal autoFocus selectedId={value} listClassName={css.options} sheetTitle={label}
     items={options.map(option => ({ ...option, id: option.value }))}
     onClose={() => { setOpen(false) }}
     onSelect={(id) => {
@@ -44,8 +46,10 @@ export function Select<Value extends string>({ value, options, onChange, label, 
         event.preventDefault()
         setOpen(true)
       }}
-      className={clsx(css.trigger, className)} onClick={() => { setOpen(current => !current) }}>
+      className={clsx(css.trigger, className)} data-mobile-select={mobileSheet ? 'true' : undefined} onClick={() => { setOpen(current => !current) }}>
       <span id={selectedLabelId} className={css.label}>{selected?.label ?? value}</span>
-      <IconChevronDownOutlineRegular className={css.chevron} size={14} />
+      {mobileSheet
+        ? <IconChevronRightOutlineRegular className={css.chevron} size={15} />
+        : <IconChevronDownOutlineRegular className={css.chevron} size={14} />}
     </button>} />
 }

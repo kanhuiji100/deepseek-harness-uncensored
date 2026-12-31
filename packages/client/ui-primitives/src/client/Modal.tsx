@@ -2,9 +2,10 @@ import { useLayoutEffect, useRef } from 'react'
 import type { KeyboardEventHandler, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import clsx from 'clsx'
-import { IconCloseOutlineRegular, IconWarningOutlineRegular } from './icons/index.tsx'
+import { IconChevronLeftOutlineRegular, IconCloseOutlineRegular, IconWarningOutlineRegular } from './icons/index.tsx'
 import { useModalLayer } from './useModalLayer.ts'
-import { useOverlayPresence } from './useOverlayPresence.ts'
+import { useFullPageModal, useMobileSheet, useSheetSwipeDismiss } from './useMobileSheet.ts'
+import { OVERLAY_EXIT_MS, useOverlayPresence } from './useOverlayPresence.ts'
 import css from './Modal.module.css'
 
 interface ModalBaseProps {
@@ -22,6 +23,10 @@ interface ModalBaseProps {
   onKeyDownCapture?: KeyboardEventHandler<HTMLDivElement>
   backdropBlur?: boolean
   enter?: 'rise' | 'fade'
+  /** Present as a bottom-anchored sheet on narrow/short touch screens; tablets and desktop stay centered. */
+  mobileSheet?: boolean
+  /** Fill the viewport edge-to-edge on phone viewports (<= 600px); tablets and desktop stay centered. */
+  mobileFullscreen?: boolean
 }
 
 type ModalProps = ModalBaseProps & (
@@ -53,15 +58,29 @@ type ModalProps = ModalBaseProps & (
  * @param props.headless - render children directly in the card (no default
  * header/close/body chrome); mask, card, Escape, and aria-label remain.
  * @param props.onKeyDownCapture - handle a nested dialog's keys before the document Escape listeners.
- * @returns The overlay tree, retained inert for a 120 ms exit after closing; reduced motion removes it immediately.
+ * @param props.mobileSheet - dock as a bottom sheet on phone/short-landscape touch viewports.
+ * @param props.mobileFullscreen - expand edge-to-edge on phone viewports (<= 600px).
+ * @returns The overlay tree, retained inert during its Material 3 exit transition after closing; reduced motion removes it immediately.
  */
 export function Modal({
   open, onClose, title, closeLabel, description, children, footer, className, contentClassName,
   onKeyDownCapture, headless = false, compactHeight = false, backdropBlur = true, shortcutModal, tone, enter = 'rise',
+  mobileSheet = false, mobileFullscreen = false,
 }: ModalProps) {
   const dialog = useRef<HTMLDivElement>(null)
   const root = useRef<HTMLDivElement>(null)
-  const present = useOverlayPresence(open)
+  const mobileFullscreenActive = useFullPageModal() && mobileFullscreen
+  const mobileSheetActive = useMobileSheet() && mobileSheet && !mobileFullscreenActive
+  const exitMs = mobileFullscreenActive
+    ? OVERLAY_EXIT_MS.fullscreen
+    : mobileSheetActive ? OVERLAY_EXIT_MS.sheet : OVERLAY_EXIT_MS.dialog
+  const present = useOverlayPresence(open, exitMs)
+  const sheetSwipe = useSheetSwipeDismiss({ enabled: mobileSheetActive && open, onClose, sheetRef: dialog })
+  // Freeze the last open frame while exiting so callers that clear target state
+  // on close never flash an empty dialog shell during the exit transition.
+  const retained = useRef({ title, description, children, footer })
+  if (open) retained.current = { title, description, children, footer }
+  const view = open ? { title, description, children, footer } : retained.current
   useLayoutEffect(() => {
     const element = root.current
     // Reopened exit paint must regain DOM order before keyboard ownership and focus.
@@ -82,31 +101,48 @@ export function Modal({
         data-shortcut-modal={shortcutModal}
         data-enter={enter}
         data-compact-height={compactHeight || undefined}
+        data-mobile-sheet-modal={mobileSheet ? 'true' : undefined}
+        data-mobile-sheet-active={mobileSheetActive ? 'true' : undefined}
+        data-mobile-fullscreen-modal={mobileFullscreen ? 'true' : undefined}
+        data-mobile-fullscreen-active={mobileFullscreenActive ? 'true' : undefined}
         className={clsx(css.dialog, !headless && tone === 'warning' && css.warning, className)}
         role={open ? 'dialog' : undefined}
         aria-modal={open || undefined}
-        aria-label={title}
+        aria-label={view.title}
+        {...(mobileSheetActive ? sheetSwipe : undefined)}
       >
+        {mobileSheetActive && (
+          <div className={css.sheetHandle} data-sheet-drag="" aria-hidden="true">
+            <span className={css.sheetGrip} />
+          </div>
+        )}
         {headless
-          ? children
+          ? view.children
           : (
             <>
               <div className={clsx(css.content, contentClassName)}>
-                <div className={css.header}>
+                <div className={css.header} data-sheet-drag={mobileSheetActive ? '' : undefined}>
+                  {mobileFullscreenActive && (
+                    <button type="button" className={css.mobileBack} aria-label={closeLabel} onClick={onClose}>
+                      <IconChevronLeftOutlineRegular size={18} />
+                    </button>
+                  )}
                   <h2 className={css.title}>
                     {tone === 'warning' && <IconWarningOutlineRegular size={18} className={css.warningIcon} aria-hidden="true" />}
-                    {title}
+                    {view.title}
                   </h2>
-                  <button type="button" className={css.close} aria-label={closeLabel} onClick={onClose}>
-                    <IconCloseOutlineRegular size={14} />
-                  </button>
+                  {!mobileFullscreenActive && (
+                    <button type="button" className={css.close} aria-label={closeLabel} onClick={onClose}>
+                      <IconCloseOutlineRegular size={14} />
+                    </button>
+                  )}
                 </div>
-                {description !== undefined && description !== '' && (
-                  <p className={css.description}>{description}</p>
+                {view.description !== undefined && view.description !== '' && (
+                  <p className={css.description}>{view.description}</p>
                 )}
-                {children !== undefined && <div className={css.body}>{children}</div>}
+                {view.children !== undefined && <div className={css.body}>{view.children}</div>}
               </div>
-              {footer !== undefined && <div className={css.footer}>{footer}</div>}
+              {view.footer !== undefined && <div className={css.footer}>{view.footer}</div>}
             </>
           )}
       </div>

@@ -33,7 +33,7 @@
      ui-theme styles/scrollbar.css for the rebinding contract). */
   --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
   --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
-  animation: menuEnter 140ms var(--ds-ease-in-out);
+  animation: menuEnter 180ms var(--dsh-ease-standard-decelerate, cubic-bezier(0, 0, 0, 1));
 }
 
 /* Primary cards grow with their content between compact and readable bounds. */
@@ -471,7 +471,10 @@
 
 /* Opacity avoids moving the rectangle used for viewport fitting and submenu aim. */
 @keyframes menuEnter { from { opacity: 0; } to { opacity: 1; } }
-.list[data-exiting] { pointer-events: none; animation: menuExit 120ms ease-in both; }
+.list[data-exiting] {
+  pointer-events: none;
+  animation: menuExit var(--dsh-duration-short3, 150ms) var(--dsh-ease-standard-accelerate, cubic-bezier(0.3, 0, 1, 1)) both;
+}
 @keyframes menuExit { to { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .list, .submenu, .list[data-exiting] { animation: none; } }
 .list[data-menu-phase='dismiss'],
@@ -479,4 +482,208 @@
 .list[data-context-menu].scrollable {
   max-height: calc(100vh - 24px);
   max-height: calc(100dvh - 24px);
+}
+
+/* Mobile bottom-sheet presentation for portaled menus on phones and short
+   landscape touch viewports; tablets (> 600px wide and > 480px tall) and
+   fine-pointer desktop keep the anchored popover above. */
+.sheetBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1099;
+  background: var(--dsw-alias-bg-mask-1);
+  animation: sheetFadeIn var(--dsh-duration-medium1, 250ms) var(--dsh-ease-standard-decelerate, cubic-bezier(0, 0, 0, 1));
+}
+
+.sheetBackdrop[data-exiting] {
+  pointer-events: none;
+  animation: menuExit var(--dsh-duration-short3, 150ms) var(--dsh-ease-standard-accelerate, cubic-bezier(0.3, 0, 1, 1)) both;
+}
+
+.mobileSheet.mobileSheet {
+  position: fixed;
+  position-anchor: auto;
+  position-try-fallbacks: none;
+  top: auto;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  align-self: auto;
+  justify-self: auto;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  max-height: min(82dvh, 640px);
+  margin: 0;
+  padding: 0 10px max(14px, env(safe-area-inset-bottom));
+  border-radius: var(--dsw-radius-xl) var(--dsw-radius-xl) 0 0;
+  z-index: 1100;
+  overscroll-behavior: contain;
+  animation: sheetSlideUp var(--dsh-duration-medium2, 300ms) var(--dsh-ease-emphasized-decelerate, cubic-bezier(0.05, 0.7, 0.1, 1));
+}
+
+.submenu.mobileSheet.mobileSheet {
+  z-index: 1101;
+  animation: sheetSubmenuForward var(--dsh-duration-medium1, 250ms) var(--dsh-ease-emphasized-decelerate, cubic-bezier(0.05, 0.7, 0.1, 1));
+}
+
+.mobileSheet.mobileSheet[data-submenu-return='true'] {
+  animation: sheetSubmenuBack var(--dsh-duration-medium1, 250ms) var(--dsh-ease-emphasized-decelerate, cubic-bezier(0.05, 0.7, 0.1, 1));
+}
+
+.mobileSheet.mobileSheet[data-exiting] {
+  animation: sheetSlideDown var(--dsh-duration-short4, 200ms) var(--dsh-ease-emphasized-accelerate, cubic-bezier(0.3, 0, 0.8, 0.15)) both;
+}
+
+@media (max-height: 480px) and (min-width: 601px) {
+  .mobileSheet.mobileSheet {
+    max-width: min(520px, calc(100vw - 24px));
+    max-height: 88dvh;
+    margin-inline: auto;
+  }
+}
+
+.sheetChrome {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  touch-action: none;
+  user-select: none;
+}
+
+.sheetHandle {
+  align-self: center;
+  width: 36px;
+  height: 4px;
+  margin: 10px 0 6px;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--dsw-alias-border-l4);
+  opacity: 0.72;
+}
+
+.sheetHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 6px 10px;
+  margin-bottom: 4px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+.sheetTitle {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
+
+.sheetClose {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  corner-shape: round;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+}
+
+.sheetClose:active {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.mobileSheet .item {
+  min-height: 48px;
+  padding: 10px 12px;
+  gap: 10px;
+  border-radius: var(--dsw-radius-lg);
+  font-size: 15px;
+  line-height: 22px;
+}
+
+[data-mobile-sheet='true'] .item:active:not(:disabled):not([aria-disabled='true']) {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+[data-mobile-sheet='true'] .danger:active:not(:disabled):not([aria-disabled='true']) {
+  background: var(--dsw-alias-interactive-bg-hover-danger);
+}
+
+.mobileSheet .itemIcon {
+  width: 18px;
+  height: 18px;
+}
+
+.mobileSheet .itemIcon svg,
+.mobileSheet .check {
+  width: 18px;
+  height: 18px;
+}
+
+.mobileSheet .label {
+  padding: 10px 12px 4px;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.mobileSheet .separator {
+  margin: 6px 12px;
+}
+
+.mobileSheet .footer {
+  margin-top: 6px;
+  padding-top: 6px;
+}
+
+.mobileSheet .viewport {
+  overscroll-behavior: contain;
+}
+
+@keyframes sheetFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes sheetSlideUp {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+
+@keyframes sheetSlideDown {
+  from { transform: translateY(var(--dsh-sheet-exit-y, 0px)); }
+  to { transform: translateY(100%); }
+}
+
+@keyframes sheetSubmenuForward {
+  from { opacity: 0; transform: translateX(30px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes sheetSubmenuBack {
+  from { opacity: 0; transform: translateX(-30px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sheetBackdrop,
+  .sheetBackdrop[data-exiting],
+  .mobileSheet.mobileSheet,
+  .submenu.mobileSheet.mobileSheet,
+  .mobileSheet.mobileSheet[data-submenu-return='true'],
+  .mobileSheet.mobileSheet[data-exiting] {
+    animation: none;
+  }
 }

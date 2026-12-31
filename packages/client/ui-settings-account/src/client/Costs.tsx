@@ -5,7 +5,7 @@
  * read stands in while that stream is unavailable.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { StateDot, useNarrowViewport } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -15,20 +15,21 @@ import type { SpendingState } from './spending-controller.ts'
 import type { registerBalance } from './balance.ts'
 import { between, type CostIndex, type CostLedgerStore, type CostScope, type CostWindow } from './cost-ledger.ts'
 import type { CostLayoutController } from './cost-layout.ts'
-import type { CostPresetId } from './cost-widgets.ts'
+import { FIXED_COST_WIDGETS, type CostPresetId } from './cost-widgets.ts'
 import type { CostWidgetProps } from './cost-widget-props.ts'
 import { balances, payerOf, reconcile, type Charge } from './cost-report.ts'
 import { resolveCostWindow, resolveTier, tierWindow } from './cost-window.ts'
 import { CostGrid } from './CostGrid.tsx'
 import { CostStream } from './CostStream.tsx'
 import { CostTimeBar } from './CostTimeBar.tsx'
+import { CostTimeline } from './CostTimeline.tsx'
 import { CostWidget, CostWidgetScope } from './CostWidgets.tsx'
 import css from './Costs.module.css'
 
 type Wallet = ReturnType<typeof registerBalance>
 /** Cost views share one access grant and the existing balance and limit controllers. */
 export interface CostInjected {
-  hooks: { spending: SnapshotStore<SpendingState>; wallet: Wallet['history']; costsOpen: SnapshotStore<boolean>; ledger: CostLedgerStore; layout: CostLayoutController }
+  hooks: { spending: SnapshotStore<SpendingState>; wallet: Wallet['history']; ledger: CostLedgerStore; layout: CostLayoutController }
   /** Layout writes of the cost panel. */
   layoutWrites: {
     preset: (id: CostPresetId) => Promise<boolean>
@@ -44,19 +45,20 @@ export interface CostInjected {
   feedLedger: (series: readonly SpendSeries[], unavailable: readonly SessionId[]) => void
   inspectHistory: Wallet['inspectHistory']
   refreshLimits: () => void
-  closeCosts: () => void
   showSession: (id: SessionId) => void
   saveCsv: (rows: Charge[]) => Promise<void>
 }
 
 type Shared = PropsLocale<'settings.account'> & InjectFace<CostInjected>
-type ReportProps = Shared & Pick<PropsRuntime<'shell.overlay'>, 'useSessions' | 'useResource'> & {
-  id?: SessionId
+type ReportProps = Shared & Pick<PropsRuntime<'conversation.view'>, 'useSessions' | 'useResource'> & {
+  id: SessionId
   revision?: number | undefined
   running?: boolean
 }
 
 const REFETCH_COALESCE_MS = 1_500
+/** Container width at or below which the report collapses into the tabbed single-column view. */
+const SINGLE_COLUMN_WIDTH = 680
 /** Address of the shared ledger stream; every reader of one panel shares one open stream. */
 const COST_STREAM_ADDRESS = 'dsh-resource://cost-stream/ledger'
 
@@ -78,9 +80,23 @@ function Report({ id, revision, running = false, useSessions, useResource, t, us
   const [tick, update] = useState(0)
   const [clock, setNow] = useState(Date.now)
   const [period, choosePeriod] = useState<SpendPeriod>('1d')
+  const narrow = useNarrowViewport()
+  const reportRef = useRef<HTMLDivElement>(null)
+  const [reportWidth, setReportWidth] = useState(0)
+  useEffect(() => {
+    const element = reportRef.current
+    if (element === null || typeof ResizeObserver === 'undefined') return
+    const measure = (): void => { setReportWidth(element.clientWidth) }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => { observer.disconnect() }
+  }, [])
+  const singleColumn = reportWidth > 0 ? reportWidth <= SINGLE_COLUMN_WIDTH : narrow
+  const [mobileTab, setMobileTab] = useState<'charts' | 'stream'>('charts')
   const layoutState = useLayout(state => state)
   const range = layoutState.layout.range
-  const session = id !== undefined
+  const session = true
   // Session rows change on every streamed event. The report depends only on their titles and billing.
   const metadata = useSessions(list => JSON.stringify(Object.values(list.byId)
     .map(entry => [entry.id, entry.displayTitle, payerOf(entry)])))
@@ -94,16 +110,12 @@ function Report({ id, revision, running = false, useSessions, useResource, t, us
     return { label: (key: SessionId) => known.get(key) ?? key, payers }
   }, [metadata])
   const scopeVersion = useSessions((list) => {
-    if (id !== undefined) {
-      const entries = [`${id}/${String(revision ?? list.byId[id]?.projectionValues?.sessionSpendRevision ?? -1)}`]
-      for (const key of list.ids) {
-        const entry = list.byId[key]
-        if (payerOf(entry) === id) entries.push(`${key}/${String(entry?.projectionValues?.sessionSpendRevision ?? -1)}`)
-      }
-      return digestRevisions(entries)
+    const entries = [`${id}/${String(revision ?? list.byId[id]?.projectionValues?.sessionSpendRevision ?? -1)}`]
+    for (const key of list.ids) {
+      const entry = list.byId[key]
+      if (payerOf(entry) === id) entries.push(`${key}/${String(entry?.projectionValues?.sessionSpendRevision ?? -1)}`)
     }
-    return digestRevisions(list.ids.map(key =>
-      `${key}/${String(list.byId[key]?.projectionValues?.sessionSpendRevision ?? -1)}`))
+    return digestRevisions(entries)
   })
 
   // Deadline throttle: bursts during active turns coalesce into one refetch per interval without starving continuous streams.
@@ -111,7 +123,7 @@ function Report({ id, revision, running = false, useSessions, useResource, t, us
   const throttleRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const latestScopeRef = useRef({ id, scope: scopeVersion })
   latestScopeRef.current = { id, scope: scopeVersion }
-  const immediate = id !== fetched.id || (id !== undefined && !running)
+  const immediate = id !== fetched.id || !running
   useEffect(() => {
     if (scopeVersion === fetched.scope && id === fetched.id) {
       if (throttleRef.current !== undefined) { clearTimeout(throttleRef.current); throttleRef.current = undefined }
@@ -163,24 +175,26 @@ function Report({ id, revision, running = false, useSessions, useResource, t, us
     for (const [key, items] of ledgerState.sessions) if (items[0]) owners.set(key, items[0].billingId)
     return owners
   }, [ledgerState.sessions, payers])
-  const inFlight = useMemo(() => readings.filter(item => id === undefined || item.sessionId === id
+  const inFlight = useMemo(() => readings.filter(item => item.sessionId === id
     || billed.get(item.sessionId) === id), [readings, id, billed])
   const lastSample = wallet?.data?.samples.at(-1)?.time ?? 0
   const now = inFlight.reduce((latest, item) => Math.max(latest, item.time + 1),
     Math.max(clock, (allRows.at(-1)?.time ?? 0) + 1, lastSample + 1))
-  const firstCharge = useMemo(() => id === undefined ? allRows[0] : allRows.find(row => row.billingId === id), [id, allRows])
-  const firstSample = id === undefined ? wallet?.data?.samples[0]?.time : undefined
-  const earliest = inFlight.reduce((first, item) => Math.min(first, item.time), Math.min(firstCharge?.time ?? now, firstSample ?? now))
+  const firstCharge = useMemo(() => allRows.find(row => row.billingId === id), [id, allRows])
+  const earliest = inFlight.reduce((first, item) => Math.min(first, item.time), firstCharge?.time ?? now)
   const sampling = resolveCostWindow(range, { now, session, earliest })
-  const historyFrom = tierWindow(resolveTier(range.tier, session), now, earliest).from
+  const tierSpan = tierWindow(resolveTier(range.tier, session), now, earliest)
+  const historyFrom = tierSpan.from
   const start = sampling.from
-  const scope = useMemo<CostScope | undefined>(() => id === undefined ? undefined
-    : { key: 'bill:' + id, accept: row => row.billingId === id }, [id])
+  const scope = useMemo<CostScope>(() => ({ key: 'bill:' + id, accept: row => row.billingId === id }), [id])
   const index = ledgerIndex(sampling, scope)
+  const tierRows = useMemo(() => between(allRows, tierSpan.from, tierSpan.to).filter(row => row.billingId === id),
+    [allRows, tierSpan.from, tierSpan.to, id])
   const windowRows = useMemo(() => between(allRows, sampling.from, sampling.to),
     [allRows, sampling.from, sampling.to])
-  const rows = useMemo(() => id === undefined ? windowRows : windowRows.filter(row => row.billingId === id),
+  const rows = useMemo(() => windowRows.filter(row => row.billingId === id),
     [windowRows, id])
+  const latestWallet = wallet?.data?.samples.at(-1)?.wallets.find(entry => entry.currency === 'CNY')
   const sampleEnd = sampling.to > lastSample ? Infinity : sampling.to
   const samples = useMemo(() => balances(wallet?.data?.samples ?? [], { from: start, to: sampleEnd }), [wallet?.data, start, sampleEnd])
   const audit = useMemo(() => reconcile(windowRows, samples), [windowRows, samples])
@@ -192,8 +206,8 @@ function Report({ id, revision, running = false, useSessions, useResource, t, us
   const failures = [fallback && result.status === 'failed' && t('cost.failed'), limits.failed && t('spending.failed')]
     .filter((text): text is string => text !== false)
   const widgetProps: CostWidgetProps = {
-    index, snapshot, quota, historyFrom, choosePeriod, live, unavailable,
-    samples, audit, now, bill: id, label, showSession, useResource, t,
+    index, rows, snapshot, quota, historyFrom, choosePeriod, live, unavailable,
+    samples, latestWallet, audit, now, bill: id, label, showSession, useResource, t,
   }
   const renderWidget = useCallback((placement: CostWidgetPlacement) => <CostWidget id={placement.id} />, [])
   const refresh = useCallback(() => {
@@ -203,24 +217,75 @@ function Report({ id, revision, running = false, useSessions, useResource, t, us
     refreshLimits()
     setNow(Date.now())
   }, [id, scopeVersion, refreshLimits])
+  const changeRange = useCallback((next: CostRangePreference) => {
+    void layoutWrites.range(next)
+  }, [layoutWrites])
   return (
-    <div className={css.report} data-conversation-composer-overlay={id ? '' : undefined} aria-busy={loading || undefined}>
+    <div
+      ref={reportRef}
+      className={css.report}
+      data-conversation-composer-overlay=""
+      data-conversation-composer-hidden=""
+      data-layout={singleColumn ? 'single' : 'split'}
+      data-mobile-tab={singleColumn ? mobileTab : undefined}
+      aria-busy={loading || undefined}
+    >
+      <CostTimeline
+        rows={tierRows}
+        tierSpan={tierSpan}
+        range={range}
+        change={changeRange}
+        t={t}
+      />
       <div className={css.body}>
-        <div className={css.columns}>
-          <section className={css.left} aria-label={t('cost.panel')}>
-            <CostTimeBar range={range} session={session} now={now} earliest={earliest}
-              change={(next) => { void layoutWrites.range(next) }} t={t} />
-            <CostWidgetScope value={widgetProps}>
-              <CostGrid layout={layoutState.layout} render={renderWidget} failed={layoutState.failed}
-                editable={layoutState.writable} change={(widgets) => { void layoutWrites.widgets(widgets) }}
-                preset={(preset) => { void layoutWrites.preset(preset) }} discard={layoutWrites.discard} t={t} />
-            </CostWidgetScope>
-          </section>
-          <div className={css.right}>
-            <CostStream id={id} rows={rows} live={live} billed={billed} label={label} showSession={showSession}
-              saveCsv={saveCsv} unavailable={unavailable.length} loading={loading} refreshing={refreshing}
-              failures={failures} refresh={refresh} t={t} />
+        {singleColumn && (
+          <div className={css.mobileTabsBar}>
+            <div className={css.mobileTabs} role="tablist" aria-label={t('cost.viewMode')}>
+              <span className={css.mobileTabsThumb} data-active={mobileTab} aria-hidden="true" />
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mobileTab === 'charts'}
+                className={css.mobileTabButton}
+                onClick={() => { setMobileTab('charts') }}
+              >
+                <span>{t('cost.mobileCharts')}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mobileTab === 'stream'}
+                className={css.mobileTabButton}
+                onClick={() => { setMobileTab('stream') }}
+              >
+                <span>{t('cost.mobileStream')}</span>
+                {live.length > 0 && (
+                  <span className={css.mobileLiveBadge}>
+                    <StateDot state="ongoing" size={10} />
+                    <span>{live.length}</span>
+                  </span>
+                )}
+              </button>
+            </div>
           </div>
+        )}
+        <div className={css.columns}>
+          {(!singleColumn || mobileTab === 'charts') && (
+            <section className={css.left} aria-label={t('cost.panel')}>
+              <CostTimeBar range={range} session={session} now={now} earliest={earliest}
+                change={changeRange} t={t} />
+              <CostWidgetScope value={widgetProps}>
+                <CostGrid widgets={FIXED_COST_WIDGETS} render={renderWidget} t={t} />
+              </CostWidgetScope>
+            </section>
+          )}
+          {(!singleColumn || mobileTab === 'stream') && (
+            <div className={css.right}>
+              <CostStream id={id} rows={rows} live={live} billed={billed} label={label} showSession={showSession}
+                saveCsv={saveCsv} unavailable={unavailable.length} loading={loading} refreshing={refreshing}
+                failures={failures} refresh={refresh} fill t={t} />
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -236,11 +301,4 @@ export function SessionCosts(props: PropsRuntime<'conversation.view'> & Shared) 
   const revision = useProjection('sessionSpendRevision')
   const running = useSession(value => value.running)
   return <Report {...props} key={billingId} id={billingId} revision={revision} running={running} />
-}
-
-/** @param props - Account menu visibility and owner callbacks. @returns Account report with a fixed, accessible close action. */
-export function AccountCosts(props: PropsRuntime<'shell.overlay'> & Shared) {
-  const open = props.useCostsOpen(value => value)
-  return <Modal open={open} title={props.t('cost.title')} closeLabel={props.t('close')} onClose={props.closeCosts} enter="fade"
-    className={css.dialog as string} contentClassName={css.content as string}>{open && <Report {...props} />}</Modal>
 }

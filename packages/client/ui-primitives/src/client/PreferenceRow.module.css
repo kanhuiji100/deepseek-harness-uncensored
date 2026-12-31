@@ -30,6 +30,32 @@
   .row[data-preference-layout='responsive'] > .control { width: 100%; }
 }
 
+@media (max-width: 600px) {
+  .row {
+    gap: 10px 14px;
+    padding: 14px 0;
+  }
+
+  .rowText {
+    flex: 1 1 136px;
+  }
+
+  .control {
+    margin-left: auto;
+  }
+
+  .selector {
+    min-height: 38px;
+    padding: 7px 12px;
+    gap: 8px;
+  }
+
+  .selector[data-mobile-select='true'] {
+    padding: 8px 4px 8px 10px;
+    gap: 4px;
+  }
+}
+
 .title {
   font-size: 14px;
   font-weight: 400;
@@ -80,6 +106,27 @@
 .selector:disabled {
   cursor: default;
   opacity: 0.5;
+}
+
+.selectedLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.selector[data-mobile-select='true'] {
+  gap: 4px;
+  min-height: 40px;
+  padding: 8px 4px 8px 10px;
+  border-radius: var(--dsw-radius-md);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.mobileChevron {
+  flex: none;
+  color: var(--dsw-alias-label-caption);
 }
 
 .chevron {

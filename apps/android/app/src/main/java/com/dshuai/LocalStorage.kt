@@ -49,7 +49,7 @@ internal sealed interface StorageOperation {
 /** All paths are app-owned. Neither the WebView nor the calling file row can supply a deletion path. */
 internal class LocalStorage(private val context: Context, private val paths: RuntimePaths) {
     private val backupPattern = Regex("""\.(?:usr|host)-backup-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}""")
-    private val temporaryRuntime = Regex("""\.(?:usr|host)-[0-9]{1,20}""")
+    private val temporaryRuntime = Regex("""\.(?:usr|host)--?[0-9]{1,20}""")
     private val temporaryImage = Regex("""dshu-image-[A-Za-z0-9_-]+""")
     private val homeBackup = Regex("""\.home-backup-[0-9a-f]{32}""")
     private val pendingHome = Regex("""\.home-incoming-[0-9a-f]{32}""")
@@ -120,38 +120,48 @@ internal class LocalStorage(private val context: Context, private val paths: Run
 
     suspend fun measure(inventory: StorageInventory): StorageSizes {
         val components = File(context.applicationInfo.sourceDir).length() + bytes(paths.prefix) + bytes(paths.host)
-        val cache = bytes(File(paths.cache, "WebView")) + scratchDirectories().sumOf { bytes(it) }
+        val cache = bytes(File(paths.cache, "WebView")) + bytes(File(paths.cache, "updates")) +
+            scratchDirectories().sumOf { bytes(it) }
         return StorageSizes(bytes(paths.home), components, inventory.active?.let { bytes(it) } ?: 0L,
             bytes(paths.shares), cache, inventory.allBackups.associateWith { bytes(it.file) })
     }
 
-    suspend fun perform(operation: StorageOperation) {
+    suspend fun perform(operation: StorageOperation, progress: (Int) -> Unit = {}) {
         paths.checkRoot()
         when (operation) {
             is StorageOperation.Personal -> try {
-                SystemImages(context, paths).personal(operation)
+                SystemImages(context, paths).personal(operation, progress)
             } finally {
                 operation.code.fill('\u0000')
             }
             is StorageOperation.RestoreHome -> {
                 checkBackup(operation.backup)
                 check(operation.backup.file.parentFile == paths.root && homeBackup.matches(operation.backup.file.name))
-                SystemImages(context, paths).restoreHome(operation.backup.file.name)
+                SystemImages(context, paths).restoreHome(operation.backup.file.name, progress)
             }
-            is StorageOperation.Import -> SystemImages(context, paths).importFrom(operation.source)
-            is StorageOperation.Export -> SystemImages(context, paths).exportTo(operation.destination)
-            is StorageOperation.Resume -> SystemImages(context, paths).resume(operation.id)
-            is StorageOperation.Rebuild -> SystemImages(context, paths).rebuild()
+            is StorageOperation.Import -> {
+                clearStaging()
+                SystemImages(context, paths).importFrom(operation.source, progress)
+            }
+            is StorageOperation.Export -> SystemImages(context, paths).exportTo(operation.destination, progress)
+            is StorageOperation.Resume -> SystemImages(context, paths).resume(operation.id, progress)
+            is StorageOperation.Rebuild -> {
+                clearStaging()
+                SystemImages(context, paths).rebuild(progress)
+            }
             is StorageOperation.Recover -> {
                 checkBackup(operation.generation, recovering = true)
-                SystemImages(context, paths).restore(operation.generation.file.name)
+                SystemImages(context, paths).restore(operation.generation.file.name, progress)
             }
             StorageOperation.ClearShares -> {
                 if (Files.isDirectory(paths.shares.toPath(), NOFOLLOW_LINKS)) {
                     Files.walkFileTree(paths.shares.toPath(), DeleteTree())
                 }
             }
-            StorageOperation.ClearCache -> clearStaging()
+            StorageOperation.ClearCache -> {
+                clearStaging()
+                AppUpdater(context).clearAllCachedUpdates()
+            }
             is StorageOperation.RemoveBackup -> {
                 checkBackup(operation.backup)
                 if (operation.backup.file.parentFile == paths.systems) {

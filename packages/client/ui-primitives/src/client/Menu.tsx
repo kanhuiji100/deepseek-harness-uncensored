@@ -7,12 +7,14 @@ import { MenuRow, menuIconColumns, renderMenuDecoration } from './MenuRow.tsx'
 import { SubmenuPanel } from './SubmenuPanel.tsx'
 import { usePointerGrace } from './pointer-grace.ts'
 import { isBehindModal } from './useModalLayer.ts'
-import { useOverlayPresence } from './useOverlayPresence.ts'
+import { OVERLAY_EXIT_MS, useOverlayPresence } from './useOverlayPresence.ts'
 import { observeComposition } from './keyboard-composition.ts'
 import { focusWithoutRing } from './focus.ts'
 import { touchModality } from './input-modality.ts'
 import { MenuSurface } from './MenuSurface.tsx'
 import { SearchField } from './SearchField.tsx'
+import { IconCloseOutlineRegular } from './icons/index.tsx'
+import { useMobileSheet, useSheetSwipeDismiss } from './useMobileSheet.ts'
 import css from './Menu.module.css'
 
 /** Selectable row (optionally with a nested submenu). */
@@ -167,9 +169,11 @@ function menuButtons(container: HTMLElement | null): HTMLButtonElement[] {
  * @param props.listClassName - extra class on the dropdown card itself; the
  * only style hook that reaches a portaled list, which renders under
  * document.body outside the owner's DOM subtree.
+ * @param props.sheetTitle - optional localized heading displayed in mobile bottom-sheet mode.
+ * @param props.sheetCloseLabel - optional localized close-button accessible label in mobile bottom-sheet mode.
  * @returns anchor wrapper with the conditional list.
  */
-export function Menu({ open, anchor, items = [], children, submenuBackLabel, selectedId, selectedIds, onSelect, onClose, align = 'start', side = 'bottom', portal = false, closeOnPointerLeave = false, dense = false, compact = false, autoFocus = false, selection = 'check', anchorRef, anchorPoint, minWidthFromAnchor = false, footer, search, maxVisibleRows, className, listClassName, contextual = false, exiting, returnFocus, isExternalTrigger }: {
+export function Menu({ open, anchor, items = [], children, submenuBackLabel, selectedId, selectedIds, onSelect, onClose, align = 'start', side = 'bottom', portal = false, closeOnPointerLeave = false, dense = false, compact = false, autoFocus = false, selection = 'check', anchorRef, anchorPoint, minWidthFromAnchor = false, footer, search, maxVisibleRows, className, listClassName, sheetTitle, sheetCloseLabel, contextual = false, exiting, returnFocus, isExternalTrigger }: {
   open: boolean
   /** Pointer-positioned popup: cursor clearance, grouped icons, and context gestures. */
   contextual?: boolean
@@ -214,6 +218,10 @@ export function Menu({ open, anchor, items = [], children, submenuBackLabel, sel
   minWidthFromAnchor?: boolean
   className?: string | undefined
   listClassName?: string | undefined
+  /** Localized heading shown at the top of the mobile bottom sheet. */
+  sheetTitle?: ReactNode
+  /** Localized accessible label for the optional close button in the mobile bottom sheet. */
+  sheetCloseLabel?: string | undefined
 }) {
   const rootRef = useRef<HTMLSpanElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
@@ -298,9 +306,24 @@ export function Menu({ open, anchor, items = [], children, submenuBackLabel, sel
   const exitingRef = useRef(exiting)
   exitingRef.current = exiting
   const openRef = useRef(open)
-  const present = useOverlayPresence(open)
+  const viewportMobileSheet = useMobileSheet()
+  const mobileSheet = portal && viewportMobileSheet
+  const present = useOverlayPresence(open, mobileSheet ? OVERLAY_EXIT_MS.sheet : OVERLAY_EXIT_MS.menu)
   openRef.current = open
-  const submenu = useMenuSubmenu({ open: open && exiting === undefined, items, footer, listRef, searchRowsRef, refocusAnchor })
+  const sheetSwipe = useSheetSwipeDismiss({ enabled: mobileSheet && open && exiting === undefined, onClose, sheetRef: listRef })
+  const submenu = useMenuSubmenu({
+    open: open && exiting === undefined,
+    items,
+    footer,
+    listRef,
+    searchRowsRef,
+    refocusAnchor,
+    forcePage: mobileSheet,
+  })
+  // Track parent-sheet return direction in mobile single-page mode for M3 Shared-Axis X back transition.
+  const prevSubmenuPage = useRef(submenu.page)
+  const returnedFromSubmenu = prevSubmenuPage.current && !submenu.page
+  prevSubmenuPage.current = submenu.page
   const submenuEvents = useRef<Pick<typeof submenu, 'contains' | 'activeList' | 'returnToParent'>>(submenu)
   submenuEvents.current = submenu
   const close = useRef(onClose)
@@ -329,7 +352,7 @@ export function Menu({ open, anchor, items = [], children, submenuBackLabel, sel
     const element = currentAnchor()
     if (element === null) return
     let dismissed = false
-    const visibility = typeof IntersectionObserver === 'undefined' ? undefined : new IntersectionObserver((entries) => {
+    const visibility = mobileSheet || typeof IntersectionObserver === 'undefined' ? undefined : new IntersectionObserver((entries) => {
       const last = entries.at(-1)
       if (dismissed || last?.target !== element || last.isIntersecting || currentAnchor() !== element) return
       dismissed = true
@@ -352,7 +375,7 @@ export function Menu({ open, anchor, items = [], children, submenuBackLabel, sel
       visibility?.disconnect()
       observer.disconnect()
     }
-  }, [open, portal, exiting, anchorRef, externalAnchor, returnFocus, anchorPoint])
+  }, [open, portal, exiting, anchorRef, externalAnchor, returnFocus, anchorPoint, mobileSheet])
   const { arm: armClose, cancel: cancelClose } = usePointerGrace(onClose)
 
   // Opening remembers where the keyboard was, so closing can hand it back to
@@ -370,11 +393,12 @@ export function Menu({ open, anchor, items = [], children, submenuBackLabel, sel
 
   useEffect(() => {
     if (open && positioned && exiting === undefined && hasSearch
+      && !mobileSheet
       && !(skipAutoFocusOnTouch && openedByTouch.current)
       && !isBehindModal(triggerRef.current ?? rootRef.current)) {
       searchRef.current?.focus({ preventScroll: true })
     }
-  }, [open, positioned, exiting, hasSearch, skipAutoFocusOnTouch])
+  }, [open, positioned, exiting, hasSearch, skipAutoFocusOnTouch, mobileSheet])
 
   useEffect(() => {
     if (focusReturned.current || !open || !positioned || exiting !== undefined || !autoFocus || hasSearch
@@ -587,7 +611,7 @@ export function Menu({ open, anchor, items = [], children, submenuBackLabel, sel
   </>
   const visible = open && exiting === undefined && !submenu.page
   const cardStyle: CSSProperties & { '--dsh-menu-visible-rows'?: number } = {
-    positionAnchor: portal ? anchorName : undefined,
+    positionAnchor: portal && !mobileSheet ? anchorName : undefined,
     ...(maxVisibleRows === undefined ? {} : { '--dsh-menu-visible-rows': maxVisibleRows }),
   }
   const updateSearch = (value: string): void => {
@@ -595,14 +619,16 @@ export function Menu({ open, anchor, items = [], children, submenuBackLabel, sel
     search?.onChange(value)
   }
 
-  const list = present && positioned && (
+  const surface = present && positioned && (
     <MenuSurface compact={compact} id={contextual ? menuId : undefined}
       ref={listRef}
-      className={clsx(css.list, listClassName, dense && css.denseList, compact && css.compactList, css.scrollable, submenu.page && css.parentPage, portal && css.portal, side === 'top' && !portal && css.sideTop, align === 'end' && !portal && css.alignEnd)}
+      className={clsx(css.list, listClassName, dense && css.denseList, compact && css.compactList, css.scrollable, submenu.page && css.parentPage, portal && css.portal, mobileSheet && css.mobileSheet, side === 'top' && !portal && css.sideTop, align === 'end' && !portal && css.alignEnd)}
       style={cardStyle}
-      data-anchor-side={portal ? side : undefined}
-      data-anchor-align={portal ? align : undefined}
-      data-match-anchor-width={portal && minWidthFromAnchor ? '' : undefined}
+      data-mobile-sheet={mobileSheet ? 'true' : undefined}
+      data-submenu-return={mobileSheet && returnedFromSubmenu ? 'true' : undefined}
+      data-anchor-side={portal && !mobileSheet ? side : undefined}
+      data-anchor-align={portal && !mobileSheet ? align : undefined}
+      data-match-anchor-width={portal && !mobileSheet && minWidthFromAnchor ? '' : undefined}
       data-menu-popup={visible && hasSearch ? '' : undefined}
       role={visible && !hasSearch ? 'menu' : undefined}
       aria-hidden={visible ? undefined : true}
@@ -626,9 +652,25 @@ export function Menu({ open, anchor, items = [], children, submenuBackLabel, sel
       } : undefined}
       onPointerOver={(event) => { if (menuHoverAllowed(event)) submenu.collapseFrom(event) }}
       onFocus={submenu.collapseFrom}
+      {...(mobileSheet ? sheetSwipe : undefined)}
     >
       {/* Child cards anchor to this unscrolled box, which matches the card itself. */}
       {submenu.entry !== undefined && <span aria-hidden="true" className={css.submenuAnchor} style={{ anchorName: submenu.parentAnchor }} />}
+      {mobileSheet && (
+        <div className={css.sheetChrome} data-sheet-drag="">
+          <div className={css.sheetHandle} aria-hidden="true" />
+          {sheetTitle !== undefined && (
+            <div className={css.sheetHeader}>
+              <div className={css.sheetTitle}>{sheetTitle}</div>
+              {sheetCloseLabel !== undefined && (
+                <button type="button" className={css.sheetClose} aria-label={sheetCloseLabel} onClick={onClose}>
+                  <IconCloseOutlineRegular size={16} />
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
       {search === undefined ? rows : <>
         <SearchField
           inputRef={searchRef}
@@ -650,6 +692,18 @@ export function Menu({ open, anchor, items = [], children, submenuBackLabel, sel
       </>}
     </MenuSurface>
   )
+  const list = surface === false ? false : mobileSheet ? (
+    <>
+      <div
+        className={css.sheetBackdrop}
+        data-exiting={!open || undefined}
+        aria-hidden="true"
+        onPointerDown={(e) => { e.stopPropagation() }}
+        onClick={(e) => { e.stopPropagation(); onClose() }}
+      />
+      {surface}
+    </>
+  ) : surface
 
   // Pointer-leave dismissal watches the WRAPPER, not the list: React's
   // enter/leave traversal runs over the React tree, so trigger and portaled
@@ -668,7 +722,7 @@ export function Menu({ open, anchor, items = [], children, submenuBackLabel, sel
       {anchor}
       {portal ? (list !== false && createPortal(list, document.body)) : list}
       {open && exiting === undefined && submenu.entry !== undefined && <SubmenuPanel key={submenu.entry.id}
-        entry={submenu.entry} submenu={submenu} compact={compact} dense={dense} contextual={contextual}
+        entry={submenu.entry} submenu={submenu} compact={compact} dense={dense} contextual={contextual} mobileSheet={mobileSheet}
         backLabel={submenuBackLabel ?? submenu.entry.label} onSelect={onSelect} onClose={onClose} afterSelection={refocusAfterSelection} />}
     </span>
   )

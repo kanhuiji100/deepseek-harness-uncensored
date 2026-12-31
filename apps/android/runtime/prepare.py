@@ -45,7 +45,8 @@ def verify_archive(path, abi):
                 (GENERATED / "common/assets/notices" / (license_name + ".txt")).write_bytes(text)
         else:
             for entry in ("node_modules/@deepseek-ai/dsh/lib/bin.js", "packages.json", "documents.py",
-                          "system_image.py", "home_backup.py", "supervise.py", "bin/dsh", "bin/dsh-uncensored", "bin/pnpm"):
+                          "system_image.py", "home_backup.py", "supervise.py", "android.overlay.yml",
+                          "bin/dsh", "bin/dsh-uncensored", "bin/pnpm"):
                 if entry not in names:
                     raise ValueError(f"Incomplete Host: {entry}")
         if path.with_suffix(".sha256").read_text().split() != [digest(path), str(size)]:
@@ -68,6 +69,8 @@ def verify_apk(path, abi):
                 raise ValueError("Stale APK asset: " + name)
         with apk.open("assets/" + fedora.ASSET) as image:
             verify_fedora(abi, image, apk.read("assets/fedora.sha256"))
+        with apk.open("assets/" + fedora.NIM_ASSET) as nim_image:
+            verify_nim(abi, nim_image, apk.read("assets/nim.sha256"))
         with apk.open("assets/packages.zip") as packages:
             expected = (GENERATED / abi / "assets/packages.sha256").read_bytes()
             if apk.read("assets/packages.sha256") != expected or hashlib.file_digest(
@@ -95,11 +98,19 @@ def verify_fedora(abi, image, checksum):
         raise ValueError("Fedora image checksum mismatch")
 
 
+def verify_nim(abi, image, checksum):
+    """Reject a stale, modified or wrong-architecture Nim archive even if its bundled hash was replaced."""
+    expected = fedora.NIM_SUMS[ABIS[abi][0]]
+    if checksum.decode("ascii").strip() != expected or hashlib.file_digest(image, "sha256").hexdigest() != expected:
+        raise ValueError("Nim archive checksum mismatch")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--abi", choices=ABIS, default="arm64-v8a")
     parser.add_argument("--host-only", action="store_true", help="Reuse a verified prefix after TypeScript-only changes")
     parser.add_argument("--build", action="store_true", help="Assemble and verify a locally signed candidate APK")
+    parser.add_argument("--release", action="store_true", help="Assemble and verify a release-signed APK (requires DSHU_ANDROID_KEYSTORE env vars)")
     parser.add_argument("--verify-apk", type=Path, help="Inspect an assembled APK without rebuilding")
     options = parser.parse_args()
     abi = options.abi
@@ -127,7 +138,16 @@ def main():
         (assets / "node-packages.txt").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     (assets / "payload.version").write_text(json.loads((ROOT / "product.json").read_bytes())["version"] + "\n",
                                            encoding="utf-8", newline="\n")
-    if options.build:
+    if options.release:
+        required_env = ("DSHU_ANDROID_KEYSTORE", "DSHU_ANDROID_KEYSTORE_PASSWORD",
+                        "DSHU_ANDROID_KEY_ALIAS", "DSHU_ANDROID_KEY_PASSWORD")
+        missing_env = [key for key in required_env if not os.environ.get(key)]
+        if missing_env:
+            raise ValueError("Missing release signing environment variables: " + ", ".join(missing_env))
+        wrapper = ANDROID / ("gradlew.bat" if os.name == "nt" else "gradlew")
+        subprocess.run([str(wrapper), "app:assembleRelease", f"-Pabi={abi}"], cwd=ANDROID, check=True)
+        verify_apk(ANDROID / "app/build/outputs/apk/release/app-release.apk", abi)
+    elif options.build:
         wrapper = ANDROID / ("gradlew.bat" if os.name == "nt" else "gradlew")
         subprocess.run([str(wrapper), "app:assembleCandidate", f"-Pabi={abi}"], cwd=ANDROID, check=True)
         verify_apk(ANDROID / "app/build/outputs/apk/candidate/app-candidate.apk", abi)

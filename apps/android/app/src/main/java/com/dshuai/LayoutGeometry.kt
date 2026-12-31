@@ -7,9 +7,9 @@ internal data class HeaderLayoutSpec(
     val tabWidthDp: Int,
     val tabHeightDp: Int,
     val tabTextSizeSp: Float,
+    val actionButtonWidthDp: Int,
     val leftSpacerWeight: Float,
     val rightSpacerWeight: Float,
-    val showSideSplitButton: Boolean,
 )
 
 /** Quick-access shortcut bar density for the Files panel home directory. */
@@ -23,6 +23,8 @@ internal enum class FilesShortcutStyle {
 internal data class FilesChromeSpec(
     val toolbarHeightDp: Int,
     val rowMinHeightDp: Int,
+    val searchHeightDp: Int,
+    val searchVerticalPadDp: Int,
     val shortcutStyle: FilesShortcutStyle,
     val shortcutBarHeightDp: Int,
 )
@@ -43,7 +45,7 @@ internal data class TerminalChromeSpec(
 /**
  * Compute top-bar or side-rail sizing for the panel switcher.
  * Portrait centers tabs optically while keeping ultra-narrow windows legible; compact phone landscape
- * tightens vertical chrome; tablet widths reserve balanced room for the side-by-side toggle.
+ * tightens vertical chrome; tablet widths scale tabs cleanly inside the single-panel header.
  */
 internal fun headerLayoutSpec(
     availableWidthDp: Int,
@@ -62,22 +64,22 @@ internal fun headerLayoutSpec(
             tabWidthDp = width,
             tabHeightDp = 42,
             tabTextSizeSp = if (fontScale > 1.15f) 13f else 14f,
+            actionButtonWidthDp = 40,
             leftSpacerWeight = 0f,
             rightSpacerWeight = 0f,
-            showSideSplitButton = false,
         )
     }
     if (wide) {
-        val tabWidth = minOf((availableWidthDp - 240).coerceAtLeast(count * 72), 112 * count)
+        val tabWidth = minOf((availableWidthDp - 160).coerceAtLeast(count * 72), 112 * count)
         return HeaderLayoutSpec(
             railHeightDp = 48,
             miniRailWidthDp = maxOf(52, 44 * count),
             tabWidthDp = tabWidth,
             tabHeightDp = 44,
             tabTextSizeSp = if (fontScale > 1.25f) 15f else 16f,
+            actionButtonWidthDp = 44,
             leftSpacerWeight = 1f,
             rightSpacerWeight = 1f,
-            showSideSplitButton = count > 1,
         )
     }
     if (compactLandscape) {
@@ -88,14 +90,14 @@ internal fun headerLayoutSpec(
             tabWidthDp = tabWidth,
             tabHeightDp = 40,
             tabTextSizeSp = if (fontScale > 1.15f) 14f else 15f,
+            actionButtonWidthDp = 40,
             leftSpacerWeight = 1f,
             rightSpacerWeight = 1f,
-            showSideSplitButton = false,
         )
     }
     val ultraNarrow = availableWidthDp in 1..319
     val tabWidth = if (ultraNarrow) {
-        minOf((availableWidthDp - 64).coerceAtLeast(count * 48), 96 * count)
+        minOf((availableWidthDp - 88).coerceAtLeast(count * 48), 96 * count)
     } else {
         minOf((availableWidthDp - 96).coerceAtLeast(0), 100 * count)
     }
@@ -104,15 +106,16 @@ internal fun headerLayoutSpec(
         availableWidthDp in 1..359 -> 15f
         else -> 15.5f
     }
+    val buttonWidth = if (availableWidthDp in 1..359) 40 else 44
     return HeaderLayoutSpec(
         railHeightDp = 48,
         miniRailWidthDp = maxOf(52, 44 * count),
         tabWidthDp = tabWidth,
         tabHeightDp = 44,
         tabTextSizeSp = textSize,
-        leftSpacerWeight = if (ultraNarrow) 0.25f else 1f,
+        actionButtonWidthDp = buttonWidth,
+        leftSpacerWeight = 1f,
         rightSpacerWeight = 1f,
-        showSideSplitButton = false,
     )
 }
 
@@ -144,6 +147,7 @@ internal fun filesChromeSpec(
     searching: Boolean,
     heightDp: Int,
 ): FilesChromeSpec {
+    val keyboardShort = heightDp in 1..219
     val compact = heightDp in 1..419
     val style = filesShortcutStyle(ready, atHome, hasSelection, searching, heightDp)
     val shortcutHeight = when (style) {
@@ -152,8 +156,26 @@ internal fun filesChromeSpec(
         FilesShortcutStyle.HIDDEN -> 0
     }
     return FilesChromeSpec(
-        toolbarHeightDp = if (compact) 44 else 48,
-        rowMinHeightDp = if (compact) 50 else 60,
+        toolbarHeightDp = when {
+            keyboardShort -> 40
+            compact -> 44
+            else -> 48
+        },
+        rowMinHeightDp = when {
+            keyboardShort -> 44
+            compact -> 50
+            else -> 60
+        },
+        searchHeightDp = when {
+            keyboardShort -> 34
+            compact -> 38
+            else -> 40
+        },
+        searchVerticalPadDp = when {
+            keyboardShort -> 3
+            compact -> 5
+            else -> 6
+        },
         shortcutStyle = style,
         shortcutBarHeightDp = shortcutHeight,
     )

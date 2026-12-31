@@ -9,8 +9,8 @@ import { SignOutDialog } from './SignOutDialog.tsx'
 import { SignInDialog } from './SignInDialog.tsx'
 import { LogoutIcon } from './LogoutIcon.tsx'
 import { AccountAvatar } from './AccountAvatar.tsx'
-import { ExpenseIcon } from './BudgetIcons.tsx'
 import { GitHubIcon } from './GitHubIcon.tsx'
+import { SponsorIcon } from './SponsorIcon.tsx'
 import type {} from './account-ui.ts'
 import { BUDGET_SECTION_ID } from './budget-focus.ts'
 import css from './AccountMenu.module.css'
@@ -25,7 +25,7 @@ export type AccountMenuProps = PropsRuntime<'settings.launcher'> & PropsRenderSl
 export function AccountMenu({
   subscribeSessionExpired, subscribeModelSignInRequired, wide, settingsShortcut, openSettings, openOnboarding, settingsOpen,
   useAccount, useTheme, signOut, hasRunningAccountTasks, refreshAccount, renderSlot,
-  contactUs, showLogin, start, cancel, avatarFailed, openAbout, openCosts, useRemoteAccess, focusBudget, t,
+  contactUs, showLogin, start, cancel, avatarFailed, openAbout, openSponsor, focusBudget, t,
 }: AccountMenuProps) {
   // The launcher outlives the panel, so a false-to-true edge is one Settings entry:
   // re-renders, section switches and tab switches inside one open must not read again.
@@ -34,7 +34,6 @@ export function AccountMenu({
     if (settingsOpen && !settingsWasOpen.current) void refreshAccount()
     settingsWasOpen.current = settingsOpen
   }, [refreshAccount, settingsOpen])
-  const canReadCosts = useRemoteAccess('spending/costPage')
   const account = useAccount(state => state)
   const colorScheme = useTheme(snapshot => snapshot.active.colorScheme)
   const signedIn = account.view?.status === 'credential-stored'
@@ -49,6 +48,20 @@ export function AccountMenu({
   const trigger = useRef<HTMLButtonElement>(null)
   const [busy, setBusy] = useState(false)
   const [signOutImpact, setSignOutImpact] = useState<boolean | 'unknown'>()
+  const lastSignOutImpact = useRef<boolean | 'unknown'>(false)
+  const signOutSeq = useRef(0)
+  const signOutWasOpen = useRef(false)
+  const signOutOpen = signedIn && signOutImpact !== undefined
+  if (signOutOpen) {
+    if (!signOutWasOpen.current) signOutSeq.current += 1
+    lastSignOutImpact.current = signOutImpact
+  }
+  signOutWasOpen.current = signOutOpen
+  const loginOpen = Boolean(account.loginVisible && !account.onboarding)
+  const loginSeq = useRef(0)
+  const loginWasOpen = useRef(false)
+  if (loginOpen && !loginWasOpen.current) loginSeq.current += 1
+  loginWasOpen.current = loginOpen
   const requestSignOut = async () => {
     setBusy(true)
     try { setSignOutImpact(await hasRunningAccountTasks()); setOpen(false) }
@@ -65,6 +78,7 @@ export function AccountMenu({
       active: signedIn && !account.desktopOnboardingVisible && !account.onboarding, openAccount,
     })}</div>
     <Menu open={open} side="top" portal autoFocus className={css.anchor} listClassName={signedIn ? undefined : css.signedOutMenu}
+      sheetTitle={signedIn && label ? label : t('menu')} sheetCloseLabel={t('close')}
       anchor={<button ref={trigger} type="button" className={css.trigger} data-collapsed={!wide} data-signed-out={!signedIn} aria-label={t('menu')}
         aria-haspopup="menu" aria-expanded={open} onClick={() => { setOpen(value => !value) }}>
         {signedIn
@@ -77,9 +91,9 @@ export function AccountMenu({
       items={[
         { id: 'settings', label: t('settings'), icon: <IconSettingsOutlineMedium size={16} />,
           ...(settingsShortcut === undefined ? {} : { shortcut: settingsShortcut }) },
-        ...(openCosts && canReadCosts ? [{ id: 'costs', label: t('cost.title'), icon: <ExpenseIcon /> }] : []),
         { id: 'contact', label: t('contactUs'), icon: <IconPaperPlaneOutlineMedium size={16} /> },
         { id: 'repository', label: t('repository'), icon: <GitHubIcon /> },
+        { id: 'sponsor', label: t('sponsor'), icon: <SponsorIcon /> },
         { id: 'about', label: t('about'), icon: <IconEllipsisOutlineMedium size={16} /> },
         ...(signedIn ? [{ id: 'signout', label: t('signOut'), icon: <LogoutIcon />, disabled: busy }]
           : [{ id: 'signin', label: t('signIn'), icon: <IconUserOutlineMedium size={16} /> }]),
@@ -87,17 +101,18 @@ export function AccountMenu({
       onClose={() => { setOpen(false) }}
       onSelect={(id) => {
         if (id === 'settings') { setOpen(false); trigger.current?.focus(); openSettings() }
-        else if (id === 'costs') { setOpen(false); trigger.current?.focus(); openCosts?.() }
         else if (id === 'contact') { setOpen(false); contactUs() }
         else if (id === 'repository') { setOpen(false); contactUs('repository') }
+        else if (id === 'sponsor') { setOpen(false); trigger.current?.focus(); openSponsor() }
         else if (id === 'about') { setOpen(false); openAbout() }
         else if (id === 'signin') beginSignIn()
         else void requestSignOut()
       }} />
-    {account.loginVisible && !account.onboarding && <SignInDialog account={account} colorScheme={colorScheme}
+    {loginSeq.current > 0 && <SignInDialog key={loginSeq.current} open={loginOpen} account={account} colorScheme={colorScheme}
       start={start} cancel={cancel} t={t}
       close={() => { showLogin(false) }} useApiKey={() => { showLogin(false); openOnboarding('deepseek-official') }} />}
-    {signedIn && signOutImpact !== undefined && <SignOutDialog running={signOutImpact} signOut={signOut}
+    {signOutSeq.current > 0 && <SignOutDialog
+      key={signOutSeq.current} open={signOutOpen} running={lastSignOutImpact.current} signOut={signOut}
       close={() => { setSignOutImpact(undefined) }} t={t} />}
   </div>
 }
